@@ -2,6 +2,8 @@ name: Publish signed APK
 on:
   push:
     tags: ['v*']
+    branches: ['publish/v*']
+concurrency: publish-apk
 permissions:
   contents: write
 jobs:
@@ -14,11 +16,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
+          tag="${GITHUB_REF_NAME#publish/}"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git fetch --depth=1 origin "refs/heads/apk-staging/$tag"
           git show FETCH_HEAD:BKRS-Lookup.apk > BKRS-Lookup.apk
-          git show FETCH_HEAD:source | grep -Fx "$GITHUB_SHA"
+          source=$(git show FETCH_HEAD:source)
+          git fetch --depth=1 origin "refs/tags/$tag"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$source"
+          git show "$source:RELEASE.md" > notes.md
           tools="$ANDROID_HOME/build-tools/36.0.0"
           if [[ ! -x "$tools/apksigner" ]]; then
             tools="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)"
@@ -28,5 +33,5 @@ jobs:
           "$tools/aapt" dump badging BKRS-Lookup.apk > package.txt
           grep -F "package: name='com.alkasadist.bkrslookup'" package.txt | grep -F "versionName='${tag#v}'"
           sha256sum BKRS-Lookup.apk > BKRS-Lookup.apk.sha256
-          gh release create "$tag" --verify-tag --title "BKRS Lookup $tag" --notes-file RELEASE.md BKRS-Lookup.apk BKRS-Lookup.apk.sha256
+          gh release create "$tag" --verify-tag --title "BKRS Lookup $tag" --notes-file notes.md BKRS-Lookup.apk BKRS-Lookup.apk.sha256
           git push origin --delete "refs/heads/apk-staging/$tag"
